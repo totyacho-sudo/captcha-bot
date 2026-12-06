@@ -17,6 +17,8 @@ from aiogram.types import (
 TOKEN = os.getenv("BOT_TOKEN")
 TIMEOUT = 60  # секунд на ответ
 ATTEMPTS = 3  # сколько попыток
+# Текст приветствия. {user} заменится на ник со ссылкой на профиль
+WELCOME = "👋 Привет, {user}! Добро пожаловать в группу. Рады тебя видеть!"
 
 bot = Bot(TOKEN)
 dp = Dispatcher()
@@ -123,6 +125,11 @@ async def on_answer(call: CallbackQuery):
         )
         await call.answer("Верно! Добро пожаловать")
         await call.message.delete()
+        await bot.send_message(
+            chat_id,
+            WELCOME.format(user=call.from_user.mention_html()),
+            parse_mode="HTML",
+        )
         return
 
     state["left"] -= 1
