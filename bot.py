@@ -16,12 +16,13 @@ from aiogram.types import (
 
 TOKEN = os.getenv("BOT_TOKEN")
 TIMEOUT = 60  # секунд на ответ
+ATTEMPTS = 3  # сколько попыток
 
 bot = Bot(TOKEN)
 dp = Dispatcher()
 
 # (chat_id, user_id) -> правильный ответ
-pending: dict[tuple[int, int], int] = {}
+pending: dict[tuple[int, int], dict] = {}
 
 
 def make_task():
@@ -40,6 +41,25 @@ def make_task():
     options = list(options)
     random.shuffle(options)
     return f"{a} {op} {b}", answer, options
+
+
+def build_kb(user_id: int, options: list[int]) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                InlineKeyboardButton(text=str(o), callback_data=f"cap:{user_id}:{o}")
+                for o in options
+            ]
+        ]
+    )
+
+
+def build_text(user, task: str, left: int) -> str:
+    return (
+        f"{user.mention_html()}, докажи, что ты не бот.\n"
+        f"Сколько будет <b>{task}</b>?\n"
+        f"Попыток: {left}. У тебя {TIMEOUT} секунд."
+    )
 
 
 async def kick(chat_id: int, user_id: int):
@@ -70,23 +90,11 @@ async def on_join(event: ChatMemberUpdated):
     )
 
     text, answer, options = make_task()
-    pending[(chat_id, user.id)] = answer
-    kb = InlineKeyboardMarkup(
-        inline_keyboard=[
-            [
-                InlineKeyboardButton(
-                    text=str(o), callback_data=f"cap:{user.id}:{o}"
-                )
-                for o in options
-            ]
-        ]
-    )
+    pending[(chat_id, user.id)] = {"answer": answer, "left": ATTEMPTS}
     msg = await bot.send_message(
         chat_id,
-        f"{user.mention_html()}, докажи, что ты не бот.\n"
-        f"Сколько будет <b>{text}</b>?\n"
-        f"У тебя {TIMEOUT} секунд.",
-        reply_markup=kb,
+        build_text(user, text, ATTEMPTS),
+        reply_markup=build_kb(user.id, options),
         parse_mode="HTML",
     )
     asyncio.create_task(timeout_kick(chat_id, user.id, msg.message_id))
@@ -102,22 +110,37 @@ async def on_answer(call: CallbackQuery):
         await call.answer("Это не твоя капча", show_alert=True)
         return
 
-    correct = pending.pop((chat_id, uid), None)
-    if correct is None:
+    state = pending.get((chat_id, uid))
+    if state is None:
         await call.answer()
         return
 
-    if value == correct:
+    if value == state["answer"]:
+        pending.pop((chat_id, uid), None)
         chat = await bot.get_chat(chat_id)
         await bot.restrict_chat_member(
             chat_id, uid, permissions=chat.permissions or ChatPermissions(can_send_messages=True)
         )
         await call.answer("Верно! Добро пожаловать")
-    else:
-        await kick(chat_id, uid)
-        await call.answer("Неверно", show_alert=True)
+        await call.message.delete()
+        return
 
-    await call.message.delete()
+    state["left"] -= 1
+    if state["left"] <= 0:
+        pending.pop((chat_id, uid), None)
+        await kick(chat_id, uid)
+        await call.answer("Попытки закончились", show_alert=True)
+        await call.message.delete()
+        return
+
+    text, answer, options = make_task()
+    state["answer"] = answer
+    await call.answer(f"Неверно. Осталось попыток: {state['left']}", show_alert=True)
+    await call.message.edit_text(
+        build_text(call.from_user, text, state["left"]),
+        reply_markup=build_kb(uid, options),
+        parse_mode="HTML",
+    )
 
 
 BASE_URL = os.getenv("RENDER_EXTERNAL_URL")  # Render задаёт сам
