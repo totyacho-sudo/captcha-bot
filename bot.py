@@ -5,13 +5,14 @@ import random
 from aiohttp import web
 from aiogram import Bot, Dispatcher, F
 from aiogram.webhook.aiohttp_server import SimpleRequestHandler, setup_application
-from aiogram.filters import ChatMemberUpdatedFilter, JOIN_TRANSITION
+from aiogram.filters import ChatMemberUpdatedFilter, CommandStart, JOIN_TRANSITION
 from aiogram.types import (
     CallbackQuery,
     ChatMemberUpdated,
     ChatPermissions,
     InlineKeyboardButton,
     InlineKeyboardMarkup,
+    Message,
 )
 
 TOKEN = os.getenv("BOT_TOKEN")
@@ -77,6 +78,31 @@ async def timeout_kick(chat_id: int, user_id: int, msg_id: int):
             await bot.delete_message(chat_id, msg_id)
         except Exception:
             pass
+
+
+START_TEXT = (
+    "👋 Привет! Я бот-капча: защищаю группу от спам-ботов.\n\n"
+    "Как подключить меня к группе:\n"
+    "1. Нажми кнопку ниже и выбери свою группу.\n"
+    "2. Сделай меня <b>администратором</b> и включи права "
+    "<b>«Блокировать пользователей»</b> и <b>«Удалять сообщения»</b>.\n\n"
+    "Всё! Каждый новый участник получит пример: нужно выбрать верный ответ "
+    f"за {TIMEOUT} сек (попыток: {ATTEMPTS}). "
+    "Кто справится, того я поприветствую, остальных удалю из группы."
+)
+
+
+@dp.message(CommandStart(), F.chat.type == "private")
+async def on_start(message: Message):
+    me = await bot.get_me()
+    url = (
+        f"https://t.me/{me.username}?startgroup=true"
+        "&admin=restrict_members+delete_messages"
+    )
+    kb = InlineKeyboardMarkup(
+        inline_keyboard=[[InlineKeyboardButton(text="➕ Добавить в группу", url=url)]]
+    )
+    await message.answer(START_TEXT, reply_markup=kb, parse_mode="HTML")
 
 
 @dp.chat_member(ChatMemberUpdatedFilter(JOIN_TRANSITION))
